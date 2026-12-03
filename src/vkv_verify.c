@@ -12,8 +12,6 @@
  * float rounding-error bounds.
  */
 
-#define _POSIX_C_SOURCE 199309L
-
 #include "vkv.h"
 #include "vkv_internal.h"
 

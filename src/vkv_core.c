@@ -25,8 +25,6 @@
  * time, which is what keeps verification sub-millisecond.
  */
 
-#define _POSIX_C_SOURCE 199309L
-
 #include "vkv.h"
 #include "vkv_internal.h"
 
@@ -275,46 +273,62 @@ static int vkv_affine_is_const(const vkv_affine *a)
     return 1;
 }
 
-static vkv_affine vkv_affine_add(vkv_ctx *ctx, const vkv_affine *x,
-                                 const vkv_affine *y, int is_float)
+/* Finish a valid affine form: recompute its interval bounds and, for
+ * float ops, add the rounding-error term for the result magnitude. */
+static void vkv_affine_finish(vkv_ctx *ctx, vkv_affine *r, int is_float)
+{
+    vkv_affine_interval(ctx, r);
+    if (is_float)
+        r->err += VKV_EPS * fmax(fabs(r->lo), fabs(r->hi));
+    vkv_affine_interval(ctx, r);
+}
+
+/* Shared core of add and sub: coefficient-wise sum or difference of
+ * two affine forms, with the float rounding term when is_float. */
+static vkv_affine vkv_affine_addsub(vkv_ctx *ctx, const vkv_affine *x,
+                                    const vkv_affine *y, int is_float,
+                                    int subtract)
 {
     vkv_affine r;
     if (!x->valid || !y->valid) {
-        r = vkv_affine_interval_only(x->lo + y->lo, x->hi + y->hi);
+        r = subtract
+                ? vkv_affine_interval_only(x->lo - y->hi, x->hi - y->lo)
+                : vkv_affine_interval_only(x->lo + y->lo, x->hi + y->hi);
         return r;
     }
     memset(&r, 0, sizeof(r));
-    r.c0 = x->c0 + y->c0;
+    r.c0 = subtract ? x->c0 - y->c0 : x->c0 + y->c0;
     for (int i = 0; i < VKV_MAX_SYMS; i++)
-        r.c[i] = x->c[i] + y->c[i];
+        r.c[i] = subtract ? x->c[i] - y->c[i] : x->c[i] + y->c[i];
     r.err = x->err + y->err;
     r.valid = 1;
-    vkv_affine_interval(ctx, &r);
-    if (is_float)
-        r.err += VKV_EPS * fmax(fabs(r.lo), fabs(r.hi));
-    vkv_affine_interval(ctx, &r);
+    vkv_affine_finish(ctx, &r, is_float);
     return r;
+}
+
+static vkv_affine vkv_affine_add(vkv_ctx *ctx, const vkv_affine *x,
+                                 const vkv_affine *y, int is_float)
+{
+    return vkv_affine_addsub(ctx, x, y, is_float, 0);
 }
 
 static vkv_affine vkv_affine_sub(vkv_ctx *ctx, const vkv_affine *x,
                                  const vkv_affine *y, int is_float)
 {
-    vkv_affine r;
-    if (!x->valid || !y->valid) {
-        r = vkv_affine_interval_only(x->lo - y->hi, x->hi - y->lo);
-        return r;
+    return vkv_affine_addsub(ctx, x, y, is_float, 1);
+}
+
+/* Interval bound of two bound pairs, from the four corner values.
+ * Used by the mul/div fallbacks when the forms are not constant
+ * multiples. */
+static vkv_affine vkv_affine_corners(const double p[4])
+{
+    double lo = p[0], hi = p[0];
+    for (int i = 1; i < 4; i++) {
+        if (p[i] < lo) lo = p[i];
+        if (p[i] > hi) hi = p[i];
     }
-    memset(&r, 0, sizeof(r));
-    r.c0 = x->c0 - y->c0;
-    for (int i = 0; i < VKV_MAX_SYMS; i++)
-        r.c[i] = x->c[i] - y->c[i];
-    r.err = x->err + y->err;
-    r.valid = 1;
-    vkv_affine_interval(ctx, &r);
-    if (is_float)
-        r.err += VKV_EPS * fmax(fabs(r.lo), fabs(r.hi));
-    vkv_affine_interval(ctx, &r);
-    return r;
+    return vkv_affine_interval_only(lo, hi);
 }
 
 static vkv_affine vkv_affine_mul(vkv_ctx *ctx, const vkv_affine *x,
@@ -333,23 +347,14 @@ static vkv_affine vkv_affine_mul(vkv_ctx *ctx, const vkv_affine *x,
             r.hi = x->c0 >= 0.0 ? x->c0 * y->hi : x->c0 * y->lo;
             return r;
         }
-        vkv_affine_interval(ctx, &r);
-        if (is_float)
-            r.err += VKV_EPS * fmax(fabs(r.lo), fabs(r.hi));
-        vkv_affine_interval(ctx, &r);
+        vkv_affine_finish(ctx, &r, is_float);
         return r;
     }
     if (y->valid && vkv_affine_is_const(y))
         return vkv_affine_mul(ctx, y, x, is_float);
     /* Non-constant product: interval fallback (sound, loses correlation). */
     double p[4] = { x->lo * y->lo, x->lo * y->hi, x->hi * y->lo, x->hi * y->hi };
-    double lo = p[0], hi = p[0];
-    for (int i = 1; i < 4; i++) {
-        if (p[i] < lo) lo = p[i];
-        if (p[i] > hi) hi = p[i];
-    }
-    r = vkv_affine_interval_only(lo, hi);
-    return r;
+    return vkv_affine_corners(p);
 }
 
 static vkv_affine vkv_affine_div(vkv_ctx *ctx, const vkv_affine *x,
@@ -367,13 +372,7 @@ static vkv_affine vkv_affine_div(vkv_ctx *ctx, const vkv_affine *x,
         return r;
     }
     double p[4] = { x->lo / y->lo, x->lo / y->hi, x->hi / y->lo, x->hi / y->hi };
-    double lo = p[0], hi = p[0];
-    for (int i = 1; i < 4; i++) {
-        if (p[i] < lo) lo = p[i];
-        if (p[i] > hi) hi = p[i];
-    }
-    r = vkv_affine_interval_only(lo, hi);
-    return r;
+    return vkv_affine_corners(p);
 }
 
 static vkv_affine vkv_affine_neg(vkv_ctx *ctx, const vkv_affine *x)
