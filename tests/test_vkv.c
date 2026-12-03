@@ -14,6 +14,7 @@
  */
 
 #include "vkv.h"
+#include "vkv_demo.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -36,127 +37,6 @@ static int g_failed = 0;
             printf("\n");                                                    \
         }                                                                    \
     } while (0)
-
-/* ------------------------------------------------------------------ */
-/* Kernel builders (shared with the demo harness)                      */
-/* ------------------------------------------------------------------ */
-
-static void build_vec_add(vkv_kernel *k)
-{
-    vkv_kernel_init(k, "vec_add", 1024);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int b = vkv_add_buf(k, "b", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    vkv_inst_load(k, 0, a, tid);
-    vkv_inst_load(k, 1, b, tid);
-    int sum = vkv_bin(k, VKV_E_FADD, vkv_tmp(k, 0), vkv_tmp(k, 1));
-    vkv_inst_compute(k, 2, sum);
-    vkv_inst_store(k, c, tid, vkv_tmp(k, 2));
-    k->out = 2;
-}
-
-static void build_vec_add_oob(vkv_kernel *k)
-{
-    /* Store one past the end: index tid+1 reaches 1024. */
-    vkv_kernel_init(k, "vec_add_oob", 1024);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int b = vkv_add_buf(k, "b", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    vkv_inst_load(k, 0, a, tid);
-    vkv_inst_load(k, 1, b, tid);
-    int sum = vkv_bin(k, VKV_E_FADD, vkv_tmp(k, 0), vkv_tmp(k, 1));
-    vkv_inst_compute(k, 2, sum);
-    int idx = vkv_bin(k, VKV_E_ADD, tid, vkv_c(k, 1.0));
-    vkv_inst_store(k, c, idx, vkv_tmp(k, 2));
-    k->out = 2;
-}
-
-static void build_vec_add_scaled(vkv_kernel *k)
-{
-    vkv_kernel_init(k, "vec_add_scaled", 1024);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    vkv_inst_load(k, 0, a, tid);
-    int scaled = vkv_bin(k, VKV_E_FMUL, vkv_tmp(k, 0), vkv_c(k, 2.0));
-    vkv_inst_compute(k, 2, scaled);
-    vkv_inst_store(k, c, tid, vkv_tmp(k, 2));
-    k->out = 2;
-}
-
-static void build_vec_add_drifted(vkv_kernel *k)
-{
-    vkv_kernel_init(k, "vec_add_drifted", 1024);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    vkv_inst_load(k, 0, a, tid);
-    int scaled = vkv_bin(k, VKV_E_FMUL, vkv_tmp(k, 0), vkv_c(k, 2.00001));
-    vkv_inst_compute(k, 2, scaled);
-    vkv_inst_store(k, c, tid, vkv_tmp(k, 2));
-    k->out = 2;
-}
-
-static void build_vec_add_swapped(vkv_kernel *k)
-{
-    vkv_kernel_init(k, "vec_add_swapped", 1024);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int b = vkv_add_buf(k, "b", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    vkv_inst_load(k, 0, a, tid);
-    vkv_inst_load(k, 1, b, tid);
-    int sum = vkv_bin(k, VKV_E_FADD, vkv_tmp(k, 1), vkv_tmp(k, 0));
-    vkv_inst_compute(k, 2, sum);
-    vkv_inst_store(k, c, tid, vkv_tmp(k, 2));
-    k->out = 2;
-}
-
-static void build_divergent(vkv_kernel *k)
-{
-    vkv_kernel_init(k, "divergent", 1024);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    int cond = vkv_cmp(k, VKV_E_CMP_LT, tid, vkv_c(k, 16.0));
-    vkv_inst_if(k, cond, 2);
-    vkv_inst_load(k, 0, a, tid);
-    vkv_inst_store(k, c, tid, vkv_tmp(k, 0));
-    k->out = 0;
-}
-
-static void build_uniform_branch(vkv_kernel *k)
-{
-    /* Branch on a uniform parameter: every thread takes the same path. */
-    vkv_kernel_init(k, "uniform_branch", 1024);
-    int p = vkv_add_param(k, 1.0, 10.0);
-    int a = vkv_add_buf(k, "a", 1024, -1.0, 1.0);
-    int c = vkv_add_buf(k, "c", 1024, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    int cond = vkv_cmp(k, VKV_E_CMP_GT, vkv_var(k, VKV_VAR_PARAM0 + p),
-                       vkv_c(k, 0.0));
-    vkv_inst_if(k, cond, 2);
-    vkv_inst_load(k, 0, a, tid);
-    vkv_inst_store(k, c, tid, vkv_tmp(k, 0));
-    k->out = 0;
-}
-
-static void build_tiled_copy(vkv_kernel *k)
-{
-    vkv_kernel_init(k, "tiled_copy", 16);
-    int a = vkv_add_buf(k, "a", 256, -1.0, 1.0);
-    int b = vkv_add_buf(k, "b", 256, -1.0, 1.0);
-    int tid = vkv_var(k, VKV_VAR_TID);
-    int ivar = 3;
-    int base = vkv_bin(k, VKV_E_MUL, tid, vkv_c(k, 16.0));
-    int idx = vkv_bin(k, VKV_E_ADD, base, vkv_tmp(k, ivar));
-    vkv_inst_loop(k, ivar, 0, 16, 1, 2);
-    vkv_inst_load(k, 0, a, idx);
-    vkv_inst_store(k, b, idx, vkv_tmp(k, 0));
-    k->out = 0;
-}
 
 /* ------------------------------------------------------------------ */
 /* Tests                                                               */
