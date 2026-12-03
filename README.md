@@ -90,13 +90,15 @@ network, no threads.
 | File | Lines | What |
 | --- | --- | --- |
 | `include/vkv.h` | 205 | Public API: IR types, builders, verdicts |
-| `src/vkv_core.c` | 768 | Builders, affine domain, interpreter |
-| `src/vkv_verify.c` | 111 | `vkv_verify_kernel`, `vkv_check_equivalence` |
+| `include/vkv_demo.h` | 22 | Demo kernel builders, shared by driver and tests |
+| `src/vkv_core.c` | 767 | Builders, affine domain, interpreter |
+| `src/vkv_verify.c` | 109 | `vkv_verify_kernel`, `vkv_check_equivalence` |
+| `src/vkv_demo.c` | 133 | Demo kernels (one definition for driver + tests) |
 | `src/vkv_internal.h` | 64 | Private shared declarations |
-| `src/vkv_main.c` | 186 | CLI driver + timing harness |
-| `tests/test_vkv.c` | 290 | Test suite (25 checks) |
-| `Makefile` | 30 | Build |
-| **Total** | **1654** | |
+| `src/vkv_main.c` | 88 | CLI driver + timing harness |
+| `tests/test_vkv.c` | 170 | Test suite (25 checks) |
+| `Makefile` | 31 | Build |
+| **Total** | **1589** | |
 
 ## Honest limits
 
